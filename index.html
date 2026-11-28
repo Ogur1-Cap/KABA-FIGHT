@@ -556,7 +556,7 @@ const FOODS = [
   ['Pizza', 260, 11, 30, 10, 300], ['Kebab (sandwich)', 230, 12, 22, 10, 350], ['Burger (fast-food)', 260, 13, 26, 11, 220]
 ];
 const $ = id => document.getElementById(id);
-const gramsOf = n => { const m = /\(\s*(\d+(?:[.,]\d+)?)\s*g\s*\)/i.exec(String(n || '')); return m ? parseFloat(m[1].replace(',', '.')) : 100; };
+const gramsOf = n => { const m = /\(\s*(\d+(?:[.,]\d+)?)\s*g\s*\)/i.exec(String(n || '')); return m ? parseFloat(m[1].replace(',', '.')) : ''; };
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fr = (x, d = 0) => Number(x).toLocaleString('fr-FR', { minimumFractionDigits: d, maximumFractionDigits: d });
 const today = () => dstr(new Date());
@@ -679,7 +679,7 @@ function renderToday() {
   const meals = day.meals || [];
   const editForm = m => '<div class="meal" style="display:block"><label>Nom</label><input data-ef="name" value="' + esc(m.name) + '"><label style="margin-top:6px">Mangé</label><select data-ef="date">' + dayOptions(t) + '</select><div class="grid4" style="margin-top:6px">' +
     [['kcal', 'Kcal'], ['p', 'Prot.'], ['c', 'Gluc.'], ['f', 'Lip.']].map(([k, l]) => '<div><label>' + l + '</label><input data-ef="' + k + '" type="number" inputmode="decimal" value="' + (+m[k] || 0) + '"></div>').join('') +
-    '</div><div class="qty"><label>Tu en as mangé moins ou plus ? Les valeurs se recalculent seules.</label><div class="qrow"><span>Noté</span><input data-eq="from" type="number" inputmode="decimal" value="' + gramsOf(m.name) + '"><span>g → mangé</span><input data-eq="to" type="number" inputmode="decimal" placeholder="ex. 50"><span>g</span></div>' +
+    '</div><div class="qty"><label>Tu en as mangé moins ou plus ? Les valeurs se recalculent seules.' + (gramsOf(m.name) ? '' : ' Quantité notée inconnue : indique-la d\u2019abord, ou utilise ¼ ½ ×2.') + '</label><div class="qrow"><span>Noté</span><input data-eq="from" type="number" inputmode="decimal" value="' + gramsOf(m.name) + '" placeholder="?"><span>g → mangé</span><input data-eq="to" type="number" inputmode="decimal" placeholder="ex. 50"><span>g</span></div>' +
     '<div class="qrow chips"><button type="button" class="x" data-eqf="0.25">¼</button><button type="button" class="x" data-eqf="0.5">½</button><button type="button" class="x" data-eqf="0.75">¾</button><button type="button" class="x" data-eqf="1.5">×1,5</button><button type="button" class="x" data-eqf="2">×2</button></div></div>' +
     '<div class="btns" style="margin-top:8px"><button data-esave="' + esc(m.id) + '">Enregistrer</button><button class="ghost" data-ecancel="1">Annuler</button></div></div>';
   $('mealList').innerHTML = meals.length ? (renderToday.group ? groupPanel(meals) : '') + meals.map(m => m.id === renderToday.editing ? editForm(m) : '<div class="meal' + (renderToday.group && renderToday.group.has(m.id) ? ' picked' : '') + '" data-mid="' + esc(m.id) + '">' + (meals.length > 1 ? '<span class="grip" data-grip="' + esc(m.id) + '" aria-label="Glisser sur un autre aliment pour former un plat">⋮⋮</span>' : '') + '<div>' + esc(m.name) + '<small>' + esc(m.at || '') + ' · P ' + fr(m.p) + ' · G ' + fr(m.c) + ' · L ' + fr(m.f) + (m.src === 'claude' ? ' · ajouté par Claude' : m.src === 'photo' ? ' · photo' : m.src === 'recette' ? ' · recette Jow' : '') + '</small></div><div class="k">' + fr(m.kcal) + ' kcal</div><div class="acts">' + (renderToday.group ? '<button class="x" data-gpick="' + esc(m.id) + '">' + (renderToday.group.has(m.id) ? '✓ dans le plat' : '+ ajouter au plat') + '</button>' :
@@ -1102,7 +1102,10 @@ function renderDraft() {
   for (const b of $('anaOut').querySelectorAll('[data-rm]')) b.onclick = () => { draft.items.splice(+b.dataset.rm, 1); draft.name = $('dName').value; renderDraft(); };
   $('dSave').onclick = () => {
     const t2 = draftTot();
-    addMeal({ name: $('dName').value.trim() || draft.name, kcal: Math.round(t2.kcal), p: Math.round(t2.p), c: Math.round(t2.c), f: Math.round(t2.f), src: photoB64 ? 'photo' : 'texte' });
+    const gTot = Math.round(draft.items.reduce((a, i) => a + (+i.g || 0), 0));
+    let nm = $('dName').value.trim() || draft.name;
+    if (gTot > 0 && !/\(\s*\d+(?:[.,]\d+)?\s*g\s*\)/i.test(nm)) nm += ' (' + gTot + ' g)'; // grammes gardés : « modifier » pourra recalculer au prorata
+    addMeal({ name: nm, kcal: Math.round(t2.kcal), p: Math.round(t2.p), c: Math.round(t2.c), f: Math.round(t2.f), src: photoB64 ? 'photo' : 'texte' });
     photoB64 = null; draft = null; $('photoIn').value = ''; $('photoPrev').hidden = true; $('photoNote').value = ''; $('anaOut').innerHTML = '';
   };
 }
