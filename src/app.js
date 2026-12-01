@@ -114,7 +114,8 @@ function renderToday() {
   $('dayPrev').onclick = () => { S.view = addDays(t, -1); renderToday(); };
   if ($('dayNext')) $('dayNext').onclick = () => { S.view = addDays(t, 1); renderToday(); };
   if ($('dayToday')) $('dayToday').onclick = () => { S.view = null; renderToday(); };
-  $('typeBtn').innerHTML = train ? '<span class="chip box">Jour boxe</span>' : '<span class="chip">Jour repos</span>';
+  const sick = isSick(S.days, t);
+  $('typeBtn').innerHTML = sick ? '<span class="chip sick">🤒 Malade</span>' : train ? '<span class="chip box">Jour boxe</span>' : '<span class="chip">Jour repos</span>';
   $('typeBtn').setAttribute('aria-label', 'Changer le type de journée');
   const rem = tg.kcal - tot.kcal, ratio = clamp(tot.kcal / tg.kcal, 0, 1);
   $('ringV').style.strokeDashoffset = 326.7 * (1 - ratio);
@@ -124,6 +125,12 @@ function renderToday() {
   $('ringSub').textContent = fr(tot.kcal) + ' / ' + fr(tg.kcal) + ' kcal';
   const bar = (cls, lab, v, g) => '<div class="bar ' + cls + '"><div class="t"><span>' + lab + '</span><span>' + fr(v) + ' / ' + fr(g) + ' g</span></div><div class="tr"><i style="width:' + Math.round(clamp(v / g, 0, 1) * 100) + '%"></i></div></div>';
   $('macroBars').innerHTML = bar('p', 'Protéines', tot.p, tg.p) + bar('', 'Glucides', tot.c, tg.c) + bar('f', 'Lipides', tot.f, tg.f);
+  if (sick) {
+    $('ringV').style.strokeDashoffset = 326.7; $('ringN').textContent = fr(tot.kcal); $('ringL').textContent = 'kcal notées';
+    $('ringSub').textContent = 'Pas d’objectif aujourd’hui';
+    $('macroBars').innerHTML = '<div class="sickbox"><b>Mode malade</b><p>Pas d’objectif ni de déficit : récupère. Noter tes repas est facultatif, ils ne comptent pas dans tes calculs, et tes pesées d’aujourd’hui et des 2 jours suivants sont mises de côté.</p><ul><li>Bois souvent, par petites gorgées : eau, bouillon salé, soluté de réhydratation (pharmacie).</li><li>Mange léger et souvent : riz blanc, pâtes, pommes de terre, banane, compote, carottes cuites, poulet, jambon blanc, œuf dur.</li><li>Évite gras, frit, alcool, caféine, boissons énergisantes, crudités, lait.</li><li>Pas de boxe avant 24 h sans symptômes. Consulte si tu ne gardes pas l’eau, vertiges, forte fièvre, ou plus de 3 jours.</li></ul><button class="x" id="sickOff">Je suis guéri</button></div>';
+    $('sickOff').onclick = () => { push({ action: 'setType', date: t, type: (S.p.trainingDays || []).includes(parse(t).getDay()) ? 'boxe' : 'repos' }); toast('Mode malade désactivé pour ' + dayLabel(t)); };
+  }
   renderClaudeNote();
   const cur = current(p, S.days, t), plan = planWeight(p, t, S.days);
   if (typeof day.weight === 'number' && !renderToday.edit) {
@@ -206,7 +213,7 @@ function renderChart() {
   for (let i = 0; i <= n; i += step) { const d = addDays(p.startDate, i), pd = parse(d); g += '<text x="' + x(d) + '" y="' + (H - 8) + '" text-anchor="middle" font-size="11" fill="var(--mute)">' + pd.getDate() + '/' + (pd.getMonth() + 1) + '</text>'; }
   const planPts = []; for (let i = 0; i <= n; i++) { const d = addDays(p.startDate, i); planPts.push(x(d) + ',' + y(planWeight(p, d, S.days))); }
   g += '<polyline points="' + planPts.join(' ') + '" fill="none" stroke="var(--silver)" stroke-width="2" stroke-dasharray="6 5"/>';
-  g += ser.filter(r => r.w != null).map(r => '<circle cx="' + x(r.date) + '" cy="' + y(r.w) + '" r="3.5" fill="var(--mute)"/>').join('');
+  g += ser.filter(r => r.w != null).map(r => '<circle cx="' + x(r.date) + '" cy="' + y(r.w) + '" r="3.5" fill="' + (r.sick ? 'none" stroke="var(--mute)' : 'var(--mute)') + '"/>').join('');
   const tr = ser.filter(r => r.trend != null).map(r => x(r.date) + ',' + y(r.trend));
   if (tr.length > 1) g += '<polyline points="' + tr.join(' ') + '" fill="none" stroke="var(--mat)" stroke-width="3" stroke-linejoin="round"/>';
   g += '<line x1="' + x(t) + '" x2="' + x(t) + '" y1="' + T + '" y2="' + (H - B) + '" stroke="var(--mute)" stroke-dasharray="2 3"/>';
@@ -219,7 +226,7 @@ function renderCourbe() {
   $('trendSub').textContent = 'Poids lissé ' + fr(cur.est, 1) + ' kg, trajectoire ' + fr(plan, 1) + ' kg : ' + (Math.abs(gap) < 0.15 ? 'tu es dans les temps.' : gap < 0 ? 'tu as ' + fr(-gap, 1) + ' kg d’avance.' : 'tu as ' + fr(gap, 1) + ' kg de retard.');
   renderChart();
   const rows = ser.slice().reverse().filter(r => r.w != null || (S.days[r.date] && (S.days[r.date].meals || []).length));
-  $('histT').innerHTML = '<tr><th>Jour</th><th>Poids</th><th>Lissé</th><th>Kcal</th><th>Prot.</th></tr>' + (rows.length ? rows.map(r => { const tt = totals(S.days[r.date]); return '<tr><td>' + fdate(r.date) + (isTrain(p, r.date, S.days) ? ' 🥊' : '') + '</td><td>' + (r.w != null ? fr(r.w, 1) : '–') + '</td><td>' + fr(r.trend, 2) + '</td><td>' + (tt.kcal ? fr(tt.kcal) : '–') + '</td><td>' + (tt.p ? fr(tt.p) : '–') + '</td></tr>'; }).join('') : '<tr><td colspan="5" class="mute">Tes pesées et tes repas apparaîtront ici.</td></tr>');
+  $('histT').innerHTML = '<tr><th>Jour</th><th>Poids</th><th>Lissé</th><th>Kcal</th><th>Prot.</th></tr>' + (rows.length ? rows.map(r => { const tt = totals(S.days[r.date]); return '<tr><td>' + fdate(r.date) + (isSick(S.days, r.date) ? ' 🤒' : isTrain(p, r.date, S.days) ? ' 🥊' : '') + '</td><td>' + (r.w != null ? (r.sick ? '<span class="mute">(' + fr(r.w, 1) + ')</span>' : fr(r.w, 1)) : '–') + '</td><td>' + fr(r.trend, 2) + '</td><td>' + (tt.kcal ? fr(tt.kcal) : '–') + '</td><td>' + (tt.p ? fr(tt.p) : '–') + '</td></tr>'; }).join('') : '<tr><td colspan="5" class="mute">Tes pesées et tes repas apparaîtront ici.</td></tr>');
 }
 function renderCoach() {
   const p = S.p, t = today(), pr = proposal(p, S.days, t);
@@ -254,12 +261,13 @@ function renderReglages() {
   let ph = '';
   for (let i = 0; i < 14; i++) {
     const d = addDays(today(), i), tr = isTrain(p, d, S.days), def = (p.trainingDays || []).includes(parse(d).getDay());
-    const extra = tr !== def;
-    ph += '<button type="button" data-plan="' + d + '" class="' + (tr ? 'boxe' : '') + (extra ? ' extra' : '') + '" aria-pressed="' + tr + '"><span>' + (i === 0 ? 'Auj.' : i === 1 ? 'Demain' : fdate(d)) + '</span><b>' + (tr ? '🥊 Boxe' : 'Repos') + '</b>' + (extra ? '<span style="font-size:11px">' + (tr ? 'exceptionnelle' : 'annulée') + '</span>' : '') + '</button>';
+    const extra = tr !== def, sk = isSick(S.days, d);
+    ph += '<button type="button" data-plan="' + d + '" class="' + (sk ? 'sick' : tr ? 'boxe' : '') + (extra && !sk ? ' extra' : '') + '" aria-pressed="' + tr + '"><span>' + (i === 0 ? 'Auj.' : i === 1 ? 'Demain' : fdate(d)) + '</span><b>' + (sk ? '🤒 Malade' : tr ? '🥊 Boxe' : 'Repos') + '</b>' + (extra && !sk ? '<span style="font-size:11px">' + (tr ? 'exceptionnelle' : 'annulée') + '</span>' : '') + '</button>';
   }
   $('planDays').innerHTML = ph;
   for (const b of $('planDays').querySelectorAll('[data-plan]')) b.onclick = () => {
     const d = b.dataset.plan, tr = isTrain(S.p, d, S.days);
+    if (isSick(S.days, d)) { const def = (S.p.trainingDays || []).includes(parse(d).getDay()) ? 'boxe' : 'repos'; push({ action: 'setType', date: d, type: def }); toast('Mode malade retiré ' + dayLabel(d)); return; }
     push({ action: 'setType', date: d, type: tr ? 'repos' : 'boxe' });
     toast((tr ? 'Repos' : 'Séance de boxe') + ' ' + dayLabel(d) + ' : objectif ' + fr(tr ? S.p.kcalRest : S.p.kcalTrain) + ' kcal');
   };
@@ -290,7 +298,12 @@ $('setForm').onsubmit = e => {
   const prof = { kcalTrain: Math.round(num('sTrain', S.p.kcalTrain)), kcalRest: Math.round(num('sRest', S.p.kcalRest)), protein: Math.round(num('sProt', S.p.protein)), fat: Math.round(num('sFat', S.p.fat)), targetMorning: num('sTarget', S.p.targetMorning), competitionDate: $('sComp').value || S.p.competitionDate, trainingDays: days };
   document.activeElement.blur(); push({ action: 'setProfile', profile: prof }); toast('Objectifs enregistrés');
 };
-$('typeBtn').onclick = () => { const t = viewDay(); push({ action: 'setType', date: t, type: isTrain(S.p, t, S.days) ? 'repos' : 'boxe' }); };
+// Type de la journée : boxe → repos → malade → boxe
+$('typeBtn').onclick = () => {
+  const t = viewDay(), nx = isSick(S.days, t) ? 'boxe' : isTrain(S.p, t, S.days) ? 'repos' : 'malade';
+  push({ action: 'setType', date: t, type: nx });
+  toast(nx === 'malade' ? 'Mode malade : pas d’objectif, pesées et repas hors calculs' : nx === 'boxe' ? 'Jour de boxe' : 'Jour de repos');
+};
 
 /* ---------- regrouper des aliments en un plat ---------- */
 const groupsLS = () => LS.get('groups', {}) || {};
@@ -387,6 +400,7 @@ function autoAdjust() {
   if (!S.cfg || t >= fwStart(p)) return;
   const nW = Object.keys(S.days).filter(k => k >= p.startDate && typeof S.days[k].weight === 'number').length;
   if (nW < 4) return;
+  if (sickSkip(S.days, t)) return; // pas d'ajustement pendant une maladie ni les 2 jours suivants
   const last = S.adj[0];
   if (last && last.date > addDays(t, -3)) return;
   const pr = proposal(p, S.days, t);
@@ -398,10 +412,11 @@ function autoAdjust() {
 /* ---------- coach intégré (Gemini via le Google Sheet) ---------- */
 function context() {
   const p = S.p, t = today(), cur = current(p, S.days, t), pr = proposal(p, S.days, t), tg = targetFor(p, t, S.days), tt = totals(S.days[t]);
-  const last = cur.ser.slice(-14).map(r => { const x = totals(S.days[r.date]); return r.date + ' : poids ' + (r.w ?? '-') + ', ' + Math.round(x.kcal) + ' kcal, ' + Math.round(x.p) + ' g prot., ' + (isTrain(p, r.date, S.days) ? 'boxe' : 'repos'); }).join('\n');
+  const last = cur.ser.slice(-14).map(r => { const x = totals(S.days[r.date]); return r.date + ' : poids ' + (r.w ?? '-') + ', ' + Math.round(x.kcal) + ' kcal, ' + Math.round(x.p) + ' g prot., ' + (isSick(S.days, r.date) ? 'MALADE (poids et repas hors calculs)' : isTrain(p, r.date, S.days) ? 'boxe' : 'repos'); }).join('\n');
   const meals = ((S.days[t] || {}).meals || []).map(m => m.name + ' ' + m.kcal + ' kcal ' + m.p + ' g prot.').join(' ; ') || 'rien noté';
   const recs = S.recipes.filter(r => r.status !== 'archivée').map(r => { const x = partOf(r); return r.name + ' : ' + left(r) + ' part(s) restante(s) de ' + x.kcal + ' kcal / ' + x.p + ' g prot.'; }).join('\n') || 'aucune';
-  return 'Aujourd’hui ' + t + ' (' + (isTrain(p, t, S.days) ? 'jour de boxe' : 'jour de repos') + '), pesée de compétition le ' + p.competitionDate + ' (J-' + diffDays(t, p.competitionDate) + '), objectif ' + p.targetMorning + ' kg le matin, catégorie ' + p.category + ' kg.\n' +
+  const sickNote = isSick(S.days, t) ? 'ATTENTION : raph est MALADE aujourd’hui (mode malade de l’appli, par exemple gastro). Pas d’objectif calorique ni de déficit : priorité à l’hydratation (eau, bouillon, soluté de réhydratation orale), aliments simples et faciles à digérer en petites quantités, pas de boxe avant 24 h sans symptômes ; conseille un médecin si signes de déshydratation, forte fièvre, sang ou plus de 3 jours. Ne parle pas de perte de poids aujourd’hui.\n' : sickSkip(S.days, t) ? 'raph sort d’une maladie (1-2 jours) : reprise alimentaire progressive, poids actuel faussé par l’eau, pas de déficit agressif.\n' : '';
+  return sickNote + 'Aujourd’hui ' + t + ' (' + (isSick(S.days, t) ? 'malade' : isTrain(p, t, S.days) ? 'jour de boxe' : 'jour de repos') + '), pesée de compétition le ' + p.competitionDate + ' (J-' + diffDays(t, p.competitionDate) + '), objectif ' + p.targetMorning + ' kg le matin, catégorie ' + p.category + ' kg.\n' +
     'Profil : homme 26 ans, 1,76 m, boxe mardi 20-22h et jeudi 20h30-22h, travail assis.\nPoids lissé ' + cur.est.toFixed(1) + ' kg (départ réel ' + startPoint(p, S.days).w + ' kg, moyenne des premières pesées).\n' +
     'Objectifs : ' + p.kcalTrain + ' kcal jour boxe / ' + p.kcalRest + ' kcal repos, ' + p.protein + ' g protéines, ' + p.fat + ' g lipides. Dépense estimée ' + pr.tdee.value + ' kcal (' + pr.tdee.source + ').\n' +
     'Aujourd’hui : ' + Math.round(tt.kcal) + '/' + tg.kcal + ' kcal, ' + Math.round(tt.p) + '/' + tg.p + ' g protéines. Reste : ' + Math.max(0, tg.kcal - Math.round(tt.kcal)) + ' kcal et ' + Math.max(0, tg.p - Math.round(tt.p)) + ' g protéines. Repas : ' + meals + '\n' +

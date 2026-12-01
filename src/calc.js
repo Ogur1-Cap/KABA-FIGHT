@@ -16,6 +16,11 @@ function isTrain(p, date, days) {
   if (d && d.type) return d.type === 'boxe';
   return (p.trainingDays || []).includes(parse(date).getDay());
 }
+// Mode malade : jour marqué « malade » (onglet Jours, colonne Type). Les pesées du jour malade et des 2 jours
+// suivants (déshydratation, intestin vide, puis rebond) sont ignorées par la tendance, le départ réel et la dépense ;
+// les repas des jours malades aussi (souvent pas notés). Pas d'objectif calorique ces jours-là.
+const isSick = (days, date) => !!(days && days[date] && days[date].type === 'malade');
+const sickSkip = (days, date) => isSick(days, date) || isSick(days, addDays(date, -1)) || isSick(days, addDays(date, -2));
 function targetFor(p, date, days) { return dayMacros(p, isTrain(p, date, days) ? p.kcalTrain : p.kcalRest); }
 function totals(day) {
   const t = { kcal: 0, p: 0, c: 0, f: 0 };
@@ -25,7 +30,7 @@ function totals(day) {
 function fwStart(p) { return addDays(p.competitionDate, -4); }
 // Point de départ réel : moyenne des 3 premières pesées (le poids de départ du profil peut être approximatif)
 function startPoint(p, days) {
-  const ks = Object.keys(days || {}).sort().filter(k => k >= p.startDate && typeof days[k].weight === 'number').slice(0, 3);
+  const ks = Object.keys(days || {}).sort().filter(k => k >= p.startDate && typeof days[k].weight === 'number' && !sickSkip(days, k)).slice(0, 3);
   if (!ks.length) return { date: p.startDate, w: p.startWeight, real: false };
   return { date: ks[0], w: Math.round(ks.reduce((a, k) => a + days[k].weight, 0) / ks.length * 100) / 100, real: true, n: ks.length };
 }
@@ -41,10 +46,10 @@ function planWeight(p, date, days) {
 function trendSeries(p, days, until, alpha = 0.2) {
   const out = []; const st = startPoint(p, days); let t = st.real ? st.w : null;
   for (let d = p.startDate; d <= until; d = addDays(d, 1)) {
-    const w = days[d] && typeof days[d].weight === 'number' ? days[d].weight : null;
-    if (w !== null) t = t === null ? w : t + alpha * (w - t);
+    const w = days[d] && typeof days[d].weight === 'number' ? days[d].weight : null, sick = sickSkip(days, d);
+    if (w !== null && !sick) t = t === null ? w : t + alpha * (w - t);
     if (t === null && d === p.startDate) t = p.startWeight;
-    out.push({ date: d, w, trend: t });
+    out.push({ date: d, w, sick, trend: t });
   }
   return out;
 }
@@ -54,7 +59,7 @@ function trendSeries(p, days, until, alpha = 0.2) {
 function current(p, days, today, alpha = 0.2) {
   const ser = trendSeries(p, days, today, alpha), last = ser[ser.length - 1];
   const start = addDays(today, -14);
-  const pts = ser.filter(r => r.date > start && r.w !== null).map(r => [diffDays(start, r.date), r.w]);
+  const pts = ser.filter(r => r.date > start && r.w !== null && !r.sick).map(r => [diffDays(start, r.date), r.w]);
   let slope = 0;
   if (pts.length >= 4) {
     const sl = [];
@@ -73,8 +78,8 @@ function tdeeEstimate(p, days, today) {
   const n = diffDays(start, end) + 1;
   const ser = trendSeries(p, days, end);
   const logged = [];
-  for (let d = start; d <= end; d = addDays(d, 1)) { const k = totals(days[d]).kcal; if (k >= 900) logged.push(k); }
-  const pts = ser.filter(r => r.date >= start && r.w !== null).map(r => [diffDays(start, r.date), r.w]);
+  for (let d = start; d <= end; d = addDays(d, 1)) { if (isSick(days, d)) continue; const k = totals(days[d]).kcal; if (k >= 900) logged.push(k); }
+  const pts = ser.filter(r => r.date >= start && r.w !== null && !r.sick).map(r => [diffDays(start, r.date), r.w]);
   const prior = p.tdee0;
   if (n < 5 || logged.length < 4 || pts.length < 4) return { value: prior, obs: null, n: logged.length, source: 'formule' };
   const avg = logged.reduce((a, b) => a + b, 0) / logged.length;
@@ -110,7 +115,11 @@ const hourOf = at => { const m = /(\d{1,2})\s*h/i.exec(String(at || '')); return
 function weighVerdict(p, days, date) {
   const d = days[date]; if (!d || typeof d.weight !== 'number') return null;
   const w = d.weight, f1 = (x, n = 1) => x.toFixed(n).replace('.', ',');
-  const prev = Object.keys(days).filter(k => k < date && typeof days[k].weight === 'number').sort().pop();
+  if (sickSkip(days, date)) {
+    const cur0 = current(p, days, date);
+    return { delta: null, lines: [(isSick(days, date) ? 'Tu es malade aujourd’hui' : 'Tu sors juste d’une période malade') + ' : cette pesée n’entre ni dans la tendance ni dans le calcul de tes calories. Une gastro ou une fièvre fait perdre surtout de l’eau et le contenu de l’intestin, qui reviennent quand tu remanges.', 'Tendance retenue : ' + f1(cur0.est) + ' kg, calculée sans les jours malades.'], advice: ['Bois souvent (eau, bouillon, soluté de réhydratation) et reprends doucement une alimentation normale.', 'Consulte si tu ne gardes pas l’eau, si tu as des vertiges, de la fièvre élevée ou si ça dure plus de 3 jours.'], tone: 'info', title: 'Pesée « malade » mise de côté' };
+  }
+  const prev = Object.keys(days).filter(k => k < date && typeof days[k].weight === 'number' && !sickSkip(days, k)).sort().pop();
   const delta = prev ? Math.round((w - days[prev].weight) * 10) / 10 : null;
   const y = addDays(date, -1), yd = days[y] || {}, yt = totals(yd), yg = targetFor(p, y, days), yTrain = isTrain(p, y, days);
   const logged = (yd.meals || []).length > 0 && yt.kcal >= 900;
