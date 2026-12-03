@@ -549,7 +549,9 @@ $('anaBtn').onclick = async () => {
   $('anaBtn').disabled = true; $('anaBtn').textContent = 'Analyse en cours…'; $('anaOut').innerHTML = '';
   try {
     const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 90000);
-    const ask = () => fetch(S.cfg.url, { method: 'POST', signal: ctl.signal, body: JSON.stringify({ token: S.cfg.token, action: 'analyze', image: photoB64, note }) }).then(x => x.json());
+    const ask1 = () => fetch(S.cfg.url, { method: 'POST', signal: ctl.signal, body: JSON.stringify({ token: S.cfg.token, action: 'analyze', image: photoB64, note }) }).then(x => x.json());
+    // « Failed to fetch » (réseau mobile qui décroche) : erreur immédiate, on relance une fois toute seule après 2 s
+    const ask = () => ask1().catch(async e => { if (!e || e.name !== 'TypeError' || ctl.signal.aborted) throw e; $('anaOut').innerHTML = '<p class="mute">Connexion perdue, je relance…</p>'; await new Promise(ok => setTimeout(ok, 2000)); const r = await ask1(); $('anaOut').innerHTML = ''; return r; });
     let r;
     try {
       r = await ask();
