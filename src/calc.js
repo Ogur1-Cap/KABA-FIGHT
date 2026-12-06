@@ -21,6 +21,9 @@ function isTrain(p, date, days) {
 // les repas des jours malades aussi (souvent pas notés). Pas d'objectif calorique ces jours-là.
 const isSick = (days, date) => !!(days && days[date] && days[date].type === 'malade');
 const sickSkip = (days, date) => isSick(days, date) || isSick(days, addDays(date, -1)) || isSick(days, addDays(date, -2));
+// Pour la DÉPENSE et l'ajustement, on écarte plus longtemps (jour malade + 5 jours) : le 05/12, une pesée à 74,1
+// trois jours après une gastro (eau perdue) a fait croire à une dépense de 2 666 kcal et monté les objectifs à 2 600/2 350.
+const sickNear = (days, date, n = 5) => { for (let i = 0; i <= n; i++) if (isSick(days, addDays(date, -i))) return true; return false; };
 function targetFor(p, date, days) { return dayMacros(p, isTrain(p, date, days) ? p.kcalTrain : p.kcalRest); }
 function totals(day) {
   const t = { kcal: 0, p: 0, c: 0, f: 0 };
@@ -79,17 +82,22 @@ function tdeeEstimate(p, days, today) {
   const ser = trendSeries(p, days, end);
   const logged = [];
   for (let d = start; d <= end; d = addDays(d, 1)) { if (isSick(days, d)) continue; const k = totals(days[d]).kcal; if (k >= 900) logged.push(k); }
-  const pts = ser.filter(r => r.date >= start && r.w !== null && !r.sick).map(r => [diffDays(start, r.date), r.w]);
+  const pts = ser.filter(r => r.date >= start && r.w !== null && !r.sick && !sickNear(days, r.date)).map(r => [diffDays(start, r.date), r.w]);
   const prior = p.tdee0;
   if (n < 5 || logged.length < 4 || pts.length < 4) return { value: prior, obs: null, n: logged.length, source: 'formule' };
   const avg = logged.reduce((a, b) => a + b, 0) / logged.length;
-  // pente de la régression linéaire des pesées (kg/jour) : moins de retard que la moyenne lissée
-  const mx = pts.reduce((a, q) => a + q[0], 0) / pts.length, my = pts.reduce((a, q) => a + q[1], 0) / pts.length;
-  const sxx = pts.reduce((a, q) => a + (q[0] - mx) ** 2, 0), sxy = pts.reduce((a, q) => a + (q[0] - mx) * (q[1] - my), 0);
-  const slope = sxx ? sxy / sxx : 0;
+  // pente robuste (Theil-Sen : médiane des pentes entre paires de pesées), comme current() : une pesée « eau »
+  // isolée (76,5 le 22/11) ne fait plus croire à une perte rapide, donc à une dépense trop haute
+  const sl = [];
+  for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) if (pts[j][0] !== pts[i][0]) sl.push((pts[j][1] - pts[i][1]) / (pts[j][0] - pts[i][0]));
+  sl.sort((a, b) => a - b);
+  const slope = !sl.length ? 0 : sl.length % 2 ? sl[(sl.length - 1) / 2] : (sl[sl.length / 2 - 1] + sl[sl.length / 2]) / 2;
   const obs = avg - slope * K;
   const w = clamp((logged.length - 3) / 11, 0, 1);
-  return { value: Math.round(w * obs + (1 - w) * prior), obs: Math.round(obs), n: logged.length, source: 'données' };
+  // garde-fou : une dépense mesurée à plus de 400 kcal de l'estimation de départ vient presque toujours de l'eau
+  // (gastro, sel, glycogène) ou de repas non notés, pas d'un vrai changement de métabolisme en 2 semaines
+  const val = clamp(w * obs + (1 - w) * prior, prior - 400, prior + 400);
+  return { value: Math.round(val), obs: Math.round(obs), n: logged.length, source: 'données' };
 }
 function proposal(p, days, today) {
   const trend = current(p, days, today).est;

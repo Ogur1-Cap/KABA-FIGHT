@@ -400,11 +400,14 @@ function autoAdjust() {
   if (!S.cfg || t >= fwStart(p)) return;
   const nW = Object.keys(S.days).filter(k => k >= p.startDate && typeof S.days[k].weight === 'number').length;
   if (nW < 4) return;
-  if (sickSkip(S.days, t)) return; // pas d'ajustement pendant une maladie ni les 2 jours suivants
+  if (sickNear(S.days, t, 6)) return; // pas d'ajustement pendant une maladie ni les 6 jours suivants (poids faussé par l'eau)
   const last = S.adj[0];
   if (last && last.date > addDays(t, -3)) return;
   const pr = proposal(p, S.days, t);
   if (Math.abs(pr.train - p.kcalTrain) < 100 && Math.abs(pr.rest - p.kcalRest) < 100) return;
+  // garde-fou : au plus ±200 kcal par ajustement automatique (le 06/12 : +650 d'un coup à cause de la gastro)
+  const step = x => clamp(x, -200, 200);
+  pr.train = r50(p.kcalTrain + step(pr.train - p.kcalTrain)); pr.rest = r50(p.kcalRest + step(pr.rest - p.kcalRest));
   push({ action: 'addAdjust', adjust: { date: t, oldTrain: p.kcalTrain, oldRest: p.kcalRest, train: pr.train, rest: pr.rest, tdee: pr.tdee.value, source: 'auto ' + pr.mode + ' (' + pr.tdee.source + ')' } });
   push({ action: 'setProfile', profile: { kcalTrain: pr.train, kcalRest: pr.rest } });
   setTimeout(() => toast((pr.mode === 'maintien' ? 'Mode maintien : ' : 'Objectifs ajustés : ') + fr(pr.train) + ' kcal boxe / ' + fr(pr.rest) + ' kcal repos'), 2800);
