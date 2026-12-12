@@ -159,7 +159,10 @@ function weighVerdict(p, days, date) {
   }
   if (prev && !logged) out.lines.push('Tes repas d’hier ne sont pas (assez) notés : explication moins précise.');
   const fs = fwStart(p), left = diffDays(date, p.competitionDate), rem = cur.est - p.targetMorning;
-  if (date < fs && proposal(p, days, date).mode === 'maintien') {
+  if (left < 0) {
+    out.lines.push('Tendance ' + f1(cur.est) + ' kg. Compétition passée (pesée du ' + p.competitionDate.slice(8, 10) + '/' + p.competitionDate.slice(5, 7) + ') : plus d’objectif de perte, c’est la récupération.');
+    out.advice.push('Mange au moins à ta dépense, avec des glucides et des protéines : pas de déficit pour l’instant.');
+  } else if (date < fs && proposal(p, days, date).mode === 'maintien') {
     out.lines.push('Tendance ' + f1(cur.est) + ' kg : objectif intermédiaire (' + f1(p.fwTarget) + ' kg) ' + (cur.est <= p.fwTarget ? 'atteint' : 'quasiment atteint') + '. Mode maintien : on reste autour de 75 kg jusqu’à la semaine du combat, qui fera le reste.');
     out.advice.push('Mange à ton objectif du jour, sans chercher à perdre plus : garde ton énergie pour la boxe.');
   } else {
